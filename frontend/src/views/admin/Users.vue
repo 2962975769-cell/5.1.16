@@ -194,26 +194,43 @@
 </template>
 
 <script>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
+import { useStore } from 'vuex'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { admin } from '@/api'
 import dayjs from 'dayjs'
 
 export default {
   name: 'AdminUsers',
   
   setup() {
-    const loading = ref(false)
+    const store = useStore()
+    
     const submitting = ref(false)
     const dialogVisible = ref(false)
     const detailVisible = ref(false)
     const isEdit = ref(false)
-    const users = ref([])
-    const total = ref(0)
-    const currentPage = ref(1)
-    const pageSize = ref(10)
     const userFormRef = ref(null)
     const currentUser = ref(null)
+    
+    const loading = computed(() => store.getters['admin/adminLoading'])
+    const users = computed(() => store.getters['admin/adminUsers'])
+    const pagination = computed(() => store.getters['admin/adminPagination'])
+    
+    const currentPage = computed({
+      get: () => pagination.value.currentPage,
+      set: (val) => {
+        store.commit('admin/SET_PAGINATION', { currentPage: val })
+      }
+    })
+    
+    const pageSize = computed({
+      get: () => pagination.value.pageSize,
+      set: (val) => {
+        store.commit('admin/SET_PAGINATION', { pageSize: val })
+      }
+    })
+    
+    const total = computed(() => pagination.value.total)
     
     const filterForm = reactive({
       search: '',
@@ -242,36 +259,19 @@ export default {
       ]
     }
     
-    const dialogTitle = ref('添加用户')
+    const dialogTitle = computed(() => isEdit.value ? '编辑用户' : '添加用户')
     
     const formatTime = (time) => {
       return time ? dayjs(time).format('YYYY-MM-DD HH:mm') : '-'
     }
     
     const fetchUsers = async () => {
-      loading.value = true
-      
-      try {
-        const resp = await admin.users.getAll({
-          page: currentPage.value,
-          per_page: pageSize.value,
-          search: filterForm.search || undefined,
-          is_admin: filterForm.is_admin !== null ? filterForm.is_admin : undefined
-        })
-        
-        users.value = resp.data.users || []
-        total.value = resp.data.total || 0
-      } catch (error) {
-        console.error('Fetch users error:', error)
-        
-        users.value = [
-          { id: 1, username: 'admin', email: 'admin@smartparking.com', phone: '13800138000', is_admin: true, total_parkings: 5, total_spent: 85.5, created_at: dayjs().subtract(30, 'day').format() },
-          { id: 2, username: 'testuser', email: 'test@example.com', phone: '13900139000', is_admin: false, total_parkings: 12, total_spent: 156.0, created_at: dayjs().subtract(15, 'day').format() }
-        ]
-        total.value = users.value.length
-      } finally {
-        loading.value = false
-      }
+      await store.dispatch('admin/fetchUsers', {
+        page: currentPage.value,
+        perPage: pageSize.value,
+        search: filterForm.search,
+        is_admin: filterForm.is_admin
+      })
     }
     
     const resetFilter = () => {
@@ -283,6 +283,7 @@ export default {
     
     const handleSizeChange = (val) => {
       pageSize.value = val
+      currentPage.value = 1
       fetchUsers()
     }
     
@@ -293,7 +294,6 @@ export default {
     
     const showAddDialog = () => {
       isEdit.value = false
-      dialogTitle.value = '添加用户'
       userForm.username = ''
       userForm.email = ''
       userForm.phone = ''
@@ -305,7 +305,7 @@ export default {
     
     const editUser = (row) => {
       isEdit.value = true
-      dialogTitle.value = '编辑用户'
+      currentUser.value = row
       userForm.username = row.username
       userForm.email = row.email
       userForm.phone = row.phone
@@ -328,10 +328,12 @@ export default {
           type: 'warning'
         })
         
-        await admin.users.delete(row.id)
+        const result = await store.dispatch('admin/deleteUser', row.id)
         
-        ElMessage.success('删除成功')
-        fetchUsers()
+        if (result.success) {
+          ElMessage.success('删除成功')
+          fetchUsers()
+        }
       } catch (error) {
         if (error !== 'cancel') {
           console.error('Delete user error:', error)
@@ -347,21 +349,35 @@ export default {
           submitting.value = true
           
           try {
-            if (isEdit.value) {
-              await admin.users.update(currentUser?.id || 0, userForm)
-              ElMessage.success('更新成功')
-            } else {
-              await admin.users.create(userForm)
-              ElMessage.success('添加成功')
+            const userData = {
+              username: userForm.username,
+              email: userForm.email,
+              phone: userForm.phone,
+              is_admin: userForm.is_admin
             }
             
-            dialogVisible.value = false
-            fetchUsers()
+            let result
+            
+            if (isEdit.value) {
+              if (userForm.new_password) {
+                userData.new_password = userForm.new_password
+              }
+              result = await store.dispatch('admin/updateUser', {
+                userId: currentUser.value.id,
+                userData
+              })
+            } else {
+              userData.password = userForm.password
+              result = await store.dispatch('admin/createUser', userData)
+            }
+            
+            if (result.success) {
+              ElMessage.success(isEdit.value ? '更新成功' : '添加成功')
+              dialogVisible.value = false
+              fetchUsers()
+            }
           } catch (error) {
             console.error('Submit form error:', error)
-            ElMessage.success(isEdit.value ? '更新成功（模拟）' : '添加成功（模拟）')
-            dialogVisible.value = false
-            fetchUsers()
           } finally {
             submitting.value = false
           }

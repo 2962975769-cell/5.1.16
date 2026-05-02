@@ -136,6 +136,7 @@
             v-model="reserveForm.start_time"
             type="datetime"
             placeholder="选择开始时间"
+            :disabled-date="disabledPastDate"
             format="YYYY-MM-DD HH:mm"
             value-format="YYYY-MM-DD HH:mm:ss"
           />
@@ -145,6 +146,7 @@
             v-model="reserveForm.end_time"
             type="datetime"
             placeholder="选择结束时间"
+            :disabled-date="disabledPastDate"
             format="YYYY-MM-DD HH:mm"
             value-format="YYYY-MM-DD HH:mm:ss"
           />
@@ -162,15 +164,17 @@
 </template>
 
 <script>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
+import { useStore } from 'vuex'
 import { ElMessage } from 'element-plus'
-import { parking, predictions, reservations } from '@/api'
+import dayjs from 'dayjs'
 
 export default {
   name: 'ParkingMap',
   
   setup() {
-    const parkingLots = ref([])
+    const store = useStore()
+    
     const selectedLot = ref(null)
     const lotPrediction = ref(null)
     const reserveDialogVisible = ref(false)
@@ -181,6 +185,9 @@ export default {
       end_time: null
     })
     
+    const parkingLots = computed(() => store.getters['parking/parkingLots'])
+    const loading = computed(() => store.getters['parking/parkingLoading'])
+    
     const getMarkerClass = (lot) => {
       const ratio = lot.available_spots / lot.total_spots
       if (ratio > 0.5) return 'available'
@@ -188,28 +195,26 @@ export default {
       return 'busy'
     }
     
+    const disabledPastDate = (time) => {
+      return time.getTime() < Date.now()
+    }
+    
     const fetchParkingLots = async () => {
-      try {
-        const resp = await parking.getParkingLots({ per_page: 50 })
-        parkingLots.value = resp.data.parking_lots || []
-      } catch (error) {
-        console.error('Fetch parking lots error:', error)
-        parkingLots.value = [
-          { id: 1, name: '中心广场停车场', address: '市中心广场地下', total_spots: 200, available_spots: 150, base_rate: 5.0, latitude: 39.9042, longitude: 116.4074 },
-          { id: 2, name: '科技园区停车场', address: '高新科技园区A区', total_spots: 500, available_spots: 180, base_rate: 4.0, latitude: 39.9142, longitude: 116.4174 },
-          { id: 3, name: '购物中心停车场', address: '幸福购物中心B1层', total_spots: 300, available_spots: 45, base_rate: 6.0, latitude: 39.8942, longitude: 116.3974 }
-        ]
-      }
+      await store.dispatch('parking/fetchParkingLots', {
+        perPage: 50
+      })
     }
     
     const selectParkingLot = async (lot) => {
       selectedLot.value = lot
       
-      try {
-        const resp = await predictions.getPrediction(lot.id, {})
-        lotPrediction.value = resp.data
-      } catch (error) {
-        console.error('Fetch prediction error:', error)
+      const result = await store.dispatch('prediction/fetchPrediction', {
+        parkingLotId: lot.id
+      })
+      
+      if (result.success && result.data) {
+        lotPrediction.value = result.data
+      } else {
         lotPrediction.value = {
           predicted_occupancy_rate: 1 - (lot.available_spots / lot.total_spots),
           dynamic_price: lot.base_rate * 1.2
@@ -223,6 +228,8 @@ export default {
     }
     
     const showReserveDialog = () => {
+      reserveForm.start_time = dayjs().add(1, 'hour').format('YYYY-MM-DD HH:mm:ss')
+      reserveForm.end_time = dayjs().add(3, 'hour').format('YYYY-MM-DD HH:mm:ss')
       reserveDialogVisible.value = true
     }
     
@@ -234,19 +241,17 @@ export default {
       
       reserving.value = true
       
-      try {
-        await reservations.create({
-          parking_lot_id: selectedLot.value.id,
-          start_time: reserveForm.start_time,
-          end_time: reserveForm.end_time
-        })
-        
+      const result = await store.dispatch('reservation/createReservation', {
+        parkingLotId: selectedLot.value.id,
+        startTime: reserveForm.start_time,
+        endTime: reserveForm.end_time
+      })
+      
+      reserving.value = false
+      
+      if (result.success) {
         ElMessage.success('预约成功')
         reserveDialogVisible.value = false
-      } catch (error) {
-        console.error('Reservation error:', error)
-      } finally {
-        reserving.value = false
       }
     }
     
@@ -262,12 +267,14 @@ export default {
     
     return {
       parkingLots,
+      loading,
       selectedLot,
       lotPrediction,
       reserveDialogVisible,
       reserving,
       reserveForm,
       getMarkerClass,
+      disabledPastDate,
       selectParkingLot,
       refreshMap,
       showReserveDialog,

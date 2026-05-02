@@ -12,7 +12,6 @@
         :model="loginForm"
         :rules="loginRules"
         class="login-form"
-        @submit.prevent="handleLogin"
       >
         <el-form-item prop="email">
           <el-input
@@ -75,10 +74,11 @@
 </template>
 
 <script>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useStore } from 'vuex'
 import { ElMessage } from 'element-plus'
+import { UserService } from '@/services'
 
 export default {
   name: 'Login',
@@ -89,7 +89,7 @@ export default {
     const store = useStore()
     
     const loginFormRef = ref(null)
-    const loading = ref(false)
+    const loading = computed(() => store.getters['auth/authLoading'])
     const rememberMe = ref(false)
     
     const loginForm = reactive({
@@ -97,10 +97,20 @@ export default {
       password: ''
     })
     
+    const validateEmail = (rule, value, callback) => {
+      if (!value) {
+        return callback(new Error('请输入邮箱地址'))
+      }
+      if (!UserService.validateEmail(value)) {
+        return callback(new Error('请输入正确的邮箱格式'))
+      }
+      callback()
+    }
+    
     const loginRules = {
       email: [
         { required: true, message: '请输入邮箱地址', trigger: 'blur' },
-        { type: 'email', message: '请输入正确的邮箱格式', trigger: 'blur' }
+        { validator: validateEmail, trigger: 'blur' }
       ],
       password: [
         { required: true, message: '请输入密码', trigger: 'blur' },
@@ -120,38 +130,34 @@ export default {
       if (!loginFormRef.value) return
       
       await loginFormRef.value.validate(async (valid) => {
-        if (valid) {
-          loading.value = true
+        if (!valid) return
+        
+        if (rememberMe.value) {
+          localStorage.setItem('remembered_email', loginForm.email)
+        } else {
+          localStorage.removeItem('remembered_email')
+        }
+        
+        const result = await store.dispatch('auth/login', {
+          email: loginForm.email,
+          password: loginForm.password
+        })
+        
+        if (result.success) {
+          ElMessage.success('登录成功')
           
-          try {
-            if (rememberMe.value) {
-              localStorage.setItem('remembered_email', loginForm.email)
+          const redirect = route.query.redirect
+          if (redirect) {
+            router.push(redirect)
+          } else {
+            if (store.getters['auth/isAdmin']) {
+              router.push('/admin/dashboard')
             } else {
-              localStorage.removeItem('remembered_email')
+              router.push('/user/dashboard')
             }
-            
-            await store.dispatch('login', {
-              email: loginForm.email,
-              password: loginForm.password
-            })
-            
-            ElMessage.success('登录成功')
-            
-            const redirect = route.query.redirect
-            if (redirect) {
-              router.push(redirect)
-            } else {
-              if (store.state.user?.is_admin) {
-                router.push('/admin/dashboard')
-              } else {
-                router.push('/user/dashboard')
-              }
-            }
-          } catch (error) {
-            console.error('Login error:', error)
-          } finally {
-            loading.value = false
           }
+        } else {
+          loginForm.password = ''
         }
       })
     }

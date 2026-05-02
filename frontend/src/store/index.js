@@ -1,86 +1,116 @@
 import { createStore } from 'vuex'
-import api from '@/api'
+
+import auth from './modules/auth'
+import parking from './modules/parking'
+import prediction from './modules/prediction'
+import reservation from './modules/reservation'
+import payment from './modules/payment'
+import user from './modules/user'
+import admin from './modules/admin'
 
 export default createStore({
+  modules: {
+    auth,
+    parking,
+    prediction,
+    reservation,
+    payment,
+    user,
+    admin
+  },
+  
   state: {
-    user: null,
-    token: localStorage.getItem('token') || null
+    appLoading: false,
+    globalError: null,
+    notification: null
   },
   
   getters: {
-    isAuthenticated: state => !!state.token,
-    isAdmin: state => state.user?.is_admin || false,
-    userName: state => state.user?.username || ''
+    isAuthenticated: state => state.auth.token !== null,
+    isAdmin: state => state.auth.user?.is_admin || false,
+    currentUser: state => state.auth.user,
+    appLoading: state => state.appLoading,
+    globalError: state => state.globalError,
+    notification: state => state.notification
   },
   
   mutations: {
-    SET_TOKEN(state, token) {
-      state.token = token
-      if (token) {
-        localStorage.setItem('token', token)
-      } else {
-        localStorage.removeItem('token')
-      }
+    SET_APP_LOADING(state, loading) {
+      state.appLoading = loading
     },
     
-    SET_USER(state, user) {
-      state.user = user
+    SET_GLOBAL_ERROR(state, error) {
+      state.globalError = error
     },
     
-    CLEAR_AUTH(state) {
-      state.token = null
-      state.user = null
-      localStorage.removeItem('token')
+    SET_NOTIFICATION(state, notification) {
+      state.notification = notification
+    },
+    
+    CLEAR_GLOBAL_ERROR(state) {
+      state.globalError = null
+    },
+    
+    CLEAR_NOTIFICATION(state) {
+      state.notification = null
     }
   },
   
   actions: {
-    async login({ commit, dispatch }, credentials) {
-      const response = await api.auth.login(credentials)
-      const { access_token, user } = response.data
-      
-      commit('SET_TOKEN', access_token)
-      commit('SET_USER', user)
-      
-      return response.data
+    showLoading({ commit }) {
+      commit('SET_APP_LOADING', true)
     },
     
-    async register({ commit }, userData) {
-      const response = await api.auth.register(userData)
-      const { access_token, user } = response.data
-      
-      commit('SET_TOKEN', access_token)
-      commit('SET_USER', user)
-      
-      return response.data
+    hideLoading({ commit }) {
+      commit('SET_APP_LOADING', false)
     },
     
-    async logout({ commit }) {
-      try {
-        await api.auth.logout()
-      } catch (error) {
-        console.error('Logout error:', error)
+    showGlobalError({ commit }, error) {
+      commit('SET_GLOBAL_ERROR', error)
+    },
+    
+    clearGlobalError({ commit }) {
+      commit('CLEAR_GLOBAL_ERROR')
+    },
+    
+    showNotification({ commit }, notification) {
+      const { type = 'info', message, duration = 3000 } = notification
+      commit('SET_NOTIFICATION', { type, message, duration })
+      
+      if (duration > 0) {
+        setTimeout(() => {
+          commit('CLEAR_NOTIFICATION')
+        }, duration)
       }
-      
-      commit('CLEAR_AUTH')
     },
     
-    async fetchUserInfo({ commit, state }) {
-      if (!state.token) {
-        throw new Error('No token available')
+    clearNotification({ commit }) {
+      commit('CLEAR_NOTIFICATION')
+    },
+    
+    async initializeApp({ dispatch }) {
+      const token = localStorage.getItem('token')
+      
+      if (token) {
+        try {
+          await dispatch('auth/fetchUserInfo')
+        } catch (error) {
+          dispatch('auth/logout')
+        }
       }
-      
-      const response = await api.auth.getProfile()
-      commit('SET_USER', response.data)
-      
-      return response.data
     },
     
-    async updateProfile({ commit }, profileData) {
-      const response = await api.auth.updateProfile(profileData)
-      commit('SET_USER', response.data.user)
+    async logout({ dispatch }) {
+      const result = await dispatch('auth/logout')
       
-      return response.data
+      dispatch('parking/clearParkingState')
+      dispatch('prediction/clearPredictionState')
+      dispatch('reservation/clearReservationState')
+      dispatch('payment/clearPaymentState')
+      dispatch('user/clearUserState')
+      dispatch('admin/clearAdminState')
+      
+      return result
     }
   }
 })

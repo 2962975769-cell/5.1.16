@@ -28,7 +28,7 @@
               <el-icon :size="32"><Parking /></el-icon>
             </div>
             <div class="stat-info">
-              <div class="stat-value">{{ stats.activeParking ? '进行中' : '无' }}</div>
+              <div class="stat-value">{{ activeParking ? '进行中' : '无' }}</div>
               <div class="stat-label">当前停车</div>
             </div>
           </div>
@@ -42,7 +42,7 @@
               <el-icon :size="32"><Calendar /></el-icon>
             </div>
             <div class="stat-info">
-              <div class="stat-value">{{ stats.activeReservations }}</div>
+              <div class="stat-value">{{ activeReservationsCount }}</div>
               <div class="stat-label">有效预约</div>
             </div>
           </div>
@@ -56,7 +56,7 @@
               <el-icon :size="32"><List /></el-icon>
             </div>
             <div class="stat-info">
-              <div class="stat-value">{{ stats.totalParkings }}</div>
+              <div class="stat-value">{{ parkingStats?.total_parkings || 0 }}</div>
               <div class="stat-label">总停车次数</div>
             </div>
           </div>
@@ -70,7 +70,7 @@
               <el-icon :size="32"><Wallet /></el-icon>
             </div>
             <div class="stat-info">
-              <div class="stat-value">¥{{ stats.totalSpent }}</div>
+              <div class="stat-value">¥{{ parkingStats?.total_spent || 0 }}</div>
               <div class="stat-label">总消费金额</div>
             </div>
           </div>
@@ -94,7 +94,7 @@
             </div>
           </template>
           
-          <el-table :data="recommendations" v-loading="loading" style="width: 100%">
+          <el-table :data="recommendations" v-loading="recommendationsLoading" style="width: 100%">
             <el-table-column prop="parking_lot.name" label="停车场名称">
               <template #default="scope">
                 <div class="parking-lot-info">
@@ -141,7 +141,7 @@
             </el-table-column>
           </el-table>
           
-          <el-empty v-if="!loading && recommendations.length === 0" description="暂无推荐停车场" />
+          <el-empty v-if="!recommendationsLoading && recommendations.length === 0" description="暂无推荐停车场" />
         </el-card>
       </el-col>
       
@@ -305,7 +305,6 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useStore } from 'vuex'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { predictions, parking, map, reservations } from '@/api'
 import dayjs from 'dayjs'
 
 export default {
@@ -315,21 +314,19 @@ export default {
     const router = useRouter()
     const store = useStore()
     
-    const loading = ref(false)
     const reserving = ref(false)
     const reserveDialogVisible = ref(false)
-    
-    const recommendations = ref([])
-    const weather = ref(null)
-    const traffic = ref(null)
-    const activeParking = ref(null)
     const selectedLot = ref(null)
     
-    const stats = reactive({
-      activeParking: false,
-      activeReservations: 0,
-      totalParkings: 0,
-      totalSpent: 0
+    const weather = ref({
+      temperature: 25,
+      weather_condition: '晴'
+    })
+    
+    const traffic = ref({
+      overall_status: 'smooth',
+      status_description: '交通顺畅',
+      average_speed: 45
     })
     
     const reserveForm = reactive({
@@ -337,7 +334,15 @@ export default {
       end_time: null
     })
     
-    const userName = computed(() => store.state.user?.username || '用户')
+    const userName = computed(() => store.getters['auth/currentUser']?.username || '用户')
+    const recommendations = computed(() => store.getters['prediction/recommendations'])
+    const recommendationsLoading = computed(() => store.getters['prediction/predictionLoading'])
+    const activeParking = computed(() => store.getters['parking/activeParking'])
+    const activeReservations = computed(() => store.getters['reservation/activeReservations'])
+    const parkingStats = computed(() => store.getters['user/stats'])
+    const currentLocation = computed(() => store.getters['map/currentLocation'])
+    
+    const activeReservationsCount = computed(() => activeReservations.value?.length || 0)
     
     const greeting = computed(() => {
       const hour = new Date().getHours()
@@ -377,42 +382,16 @@ export default {
     }
     
     const fetchData = async () => {
-      loading.value = true
-      
-      try {
-        const [recResp, weatherResp, trafficResp, activeResp] = await Promise.all([
-          predictions.getRecommendations({}),
-          map.geocode({ address: '北京市' }),
-          map.getTraffic({ longitude: 116.4074, latitude: 39.9042 }),
-          parking.getActiveParking()
-        ])
-        
-        recommendations.value = recResp.data.recommendations || []
-        weather.value = {
-          temperature: 25,
-          weather_condition: '晴'
-        }
-        traffic.value = trafficResp.data
-        
-        if (activeResp.data.has_active) {
-          activeParking.value = activeResp.data
-          stats.activeParking = true
-        }
-        
-        try {
-          const statsResp = await map.geocode({ address: '统计' })
-        } catch (e) {
-          stats.totalParkings = 12
-          stats.totalSpent = 156.50
-          stats.activeReservations = 2
-        }
-        
-      } catch (error) {
-        console.error('Fetch data error:', error)
-        ElMessage.error('加载数据失败')
-      } finally {
-        loading.value = false
-      }
+      await Promise.all([
+        store.dispatch('prediction/fetchRecommendations', {
+          longitude: currentLocation.value?.longitude || 116.4074,
+          latitude: currentLocation.value?.latitude || 39.9042,
+          limit: 10
+        }),
+        store.dispatch('parking/fetchActiveParking'),
+        store.dispatch('reservation/fetchActiveReservations'),
+        store.dispatch('user/fetchUserStats')
+      ])
     }
     
     const goToMap = () => {
@@ -450,20 +429,18 @@ export default {
       
       reserving.value = true
       
-      try {
-        await reservations.create({
-          parking_lot_id: selectedLot.value.parking_lot.id,
-          start_time: reserveForm.start_time,
-          end_time: reserveForm.end_time
-        })
-        
+      const result = await store.dispatch('reservation/createReservation', {
+        parkingLotId: selectedLot.value.parking_lot.id,
+        startTime: reserveForm.start_time,
+        endTime: reserveForm.end_time
+      })
+      
+      reserving.value = false
+      
+      if (result.success) {
         ElMessage.success('预约成功')
         reserveDialogVisible.value = false
         router.push('/user/reservations')
-      } catch (error) {
-        console.error('Reservation error:', error)
-      } finally {
-        reserving.value = false
       }
     }
     
@@ -481,9 +458,12 @@ export default {
           }
         )
         
-        const resp = await parking.exitParking(activeParking.value.record.id)
-        ElMessage.success('停车已结束')
-        fetchData()
+        const result = await store.dispatch('parking/exitParking', activeParking.value.record.id)
+        
+        if (result.success) {
+          ElMessage.success('停车已结束')
+          fetchData()
+        }
       } catch (error) {
         if (error !== 'cancel') {
           console.error('Exit parking error:', error)
@@ -496,19 +476,20 @@ export default {
     })
     
     return {
-      loading,
       reserving,
       reserveDialogVisible,
-      recommendations,
+      selectedLot,
       weather,
       traffic,
-      activeParking,
-      selectedLot,
-      stats,
       reserveForm,
       userName,
       greeting,
       today,
+      recommendations,
+      recommendationsLoading,
+      activeParking,
+      activeReservationsCount,
+      parkingStats,
       disabledPastDate,
       getOccupancyPercent,
       getProgressColor,

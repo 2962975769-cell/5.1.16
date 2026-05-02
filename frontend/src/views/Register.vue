@@ -97,10 +97,11 @@
 </template>
 
 <script>
-import { ref, reactive } from 'vue'
+import { ref, reactive, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useStore } from 'vuex'
 import { ElMessage } from 'element-plus'
+import { UserService } from '@/services'
 
 export default {
   name: 'Register',
@@ -110,7 +111,7 @@ export default {
     const store = useStore()
     
     const registerFormRef = ref(null)
-    const loading = ref(false)
+    const loading = computed(() => store.getters['auth/authLoading'])
     const agreeTerms = ref(false)
     
     const registerForm = reactive({
@@ -122,11 +123,13 @@ export default {
     })
     
     const validateConfirmPassword = (rule, value, callback) => {
-      if (value !== registerForm.password) {
-        callback(new Error('两次输入的密码不一致'))
-      } else {
-        callback()
+      if (!value) {
+        return callback(new Error('请确认密码'))
       }
+      if (value !== registerForm.password) {
+        return callback(new Error('两次输入的密码不一致'))
+      }
+      callback()
     }
     
     const registerRules = {
@@ -136,15 +139,36 @@ export default {
       ],
       email: [
         { required: true, message: '请输入邮箱地址', trigger: 'blur' },
-        { type: 'email', message: '请输入正确的邮箱格式', trigger: 'blur' }
+        { 
+          validator: (rule, value, callback) => {
+            if (!value) return callback(new Error('请输入邮箱地址'))
+            if (!UserService.validateEmail(value)) return callback(new Error('请输入正确的邮箱格式'))
+            callback()
+          }, 
+          trigger: 'blur' 
+        }
       ],
       phone: [
         { required: true, message: '请输入手机号码', trigger: 'blur' },
-        { pattern: /^1[3-9]\d{9}$/, message: '请输入正确的手机号码', trigger: 'blur' }
+        { 
+          validator: (rule, value, callback) => {
+            if (!value) return callback(new Error('请输入手机号码'))
+            if (!UserService.validatePhone(value)) return callback(new Error('请输入正确的手机号码'))
+            callback()
+          }, 
+          trigger: 'blur' 
+        }
       ],
       password: [
         { required: true, message: '请输入密码', trigger: 'blur' },
-        { min: 6, max: 20, message: '密码长度在6到20个字符之间', trigger: 'blur' }
+        { 
+          validator: (rule, value, callback) => {
+            if (!value) return callback(new Error('请输入密码'))
+            if (!UserService.validatePassword(value)) return callback(new Error('密码长度在6到20个字符之间'))
+            callback()
+          }, 
+          trigger: 'blur' 
+        }
       ],
       confirmPassword: [
         { required: true, message: '请确认密码', trigger: 'blur' },
@@ -156,24 +180,18 @@ export default {
       if (!registerFormRef.value) return
       
       await registerFormRef.value.validate(async (valid) => {
-        if (valid) {
-          loading.value = true
-          
-          try {
-            await store.dispatch('register', {
-              username: registerForm.username,
-              email: registerForm.email,
-              phone: registerForm.phone,
-              password: registerForm.password
-            })
-            
-            ElMessage.success('注册成功')
-            router.push('/user/dashboard')
-          } catch (error) {
-            console.error('Register error:', error)
-          } finally {
-            loading.value = false
-          }
+        if (!valid) return
+        
+        const result = await store.dispatch('auth/register', {
+          username: registerForm.username,
+          email: registerForm.email,
+          phone: registerForm.phone,
+          password: registerForm.password
+        })
+        
+        if (result.success) {
+          ElMessage.success('注册成功')
+          router.push('/user/dashboard')
         }
       })
     }

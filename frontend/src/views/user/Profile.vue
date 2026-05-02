@@ -16,12 +16,12 @@
           
           <div class="stats-section">
             <div class="stat-item">
-              <div class="stat-value">{{ stats.totalParkings }}</div>
+              <div class="stat-value">{{ userStats?.total_parkings || 0 }}</div>
               <div class="stat-label">总停车次数</div>
             </div>
             <div class="stat-divider"></div>
             <div class="stat-item">
-              <div class="stat-value">¥{{ stats.totalSpent }}</div>
+              <div class="stat-value">¥{{ (userStats?.total_spent || 0).toFixed(2) }}</div>
               <div class="stat-label">总消费金额</div>
             </div>
           </div>
@@ -145,7 +145,7 @@
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useStore } from 'vuex'
 import { ElMessage } from 'element-plus'
-import { users } from '@/api'
+import { UserService } from '@/services'
 import dayjs from 'dayjs'
 
 export default {
@@ -159,16 +159,14 @@ export default {
     const profileFormRef = ref(null)
     const passwordFormRef = ref(null)
     
-    const userName = computed(() => store.state.user?.username || '用户')
-    const isAdmin = computed(() => store.state.user?.is_admin || false)
-    const registerTime = computed(() => {
-      const time = store.state.user?.created_at
-      return time ? dayjs(time).format('YYYY-MM-DD HH:mm') : '-'
-    })
+    const currentUser = computed(() => store.getters['auth/currentUser'])
+    const userStats = computed(() => store.getters['user/stats'])
     
-    const stats = reactive({
-      totalParkings: 0,
-      totalSpent: '0.00'
+    const userName = computed(() => currentUser.value?.username || '用户')
+    const isAdmin = computed(() => currentUser.value?.is_admin || false)
+    const registerTime = computed(() => {
+      const time = currentUser.value?.created_at
+      return time ? dayjs(time).format('YYYY-MM-DD HH:mm') : '-'
     })
     
     const profileForm = reactive({
@@ -198,7 +196,14 @@ export default {
       ],
       phone: [
         { required: true, message: '请输入手机号', trigger: 'blur' },
-        { pattern: /^1[3-9]\d{9}$/, message: '请输入正确的手机号', trigger: 'blur' }
+        { 
+          validator: (rule, value, callback) => {
+            if (!value) return callback(new Error('请输入手机号'))
+            if (!UserService.validatePhone(value)) return callback(new Error('请输入正确的手机号'))
+            callback()
+          }, 
+          trigger: 'blur' 
+        }
       ]
     }
     
@@ -208,7 +213,14 @@ export default {
       ],
       new_password: [
         { required: true, message: '请输入新密码', trigger: 'blur' },
-        { min: 6, max: 20, message: '密码长度在6到20个字符之间', trigger: 'blur' }
+        { 
+          validator: (rule, value, callback) => {
+            if (!value) return callback(new Error('请输入新密码'))
+            if (!UserService.validatePassword(value)) return callback(new Error('密码长度在6到20个字符之间'))
+            callback()
+          }, 
+          trigger: 'blur' 
+        }
       ],
       confirm_password: [
         { required: true, message: '请确认新密码', trigger: 'blur' },
@@ -216,7 +228,7 @@ export default {
       ]
     }
     
-    watch(() => store.state.user, (user) => {
+    watch(currentUser, (user) => {
       if (user) {
         profileForm.username = user.username || ''
         profileForm.email = user.email || ''
@@ -225,15 +237,7 @@ export default {
     }, { immediate: true })
     
     const fetchUserStats = async () => {
-      try {
-        const resp = await users.getStatistics()
-        stats.totalParkings = resp.data.all_time?.total_parkings || 0
-        stats.totalSpent = (resp.data.all_time?.total_spent || 0).toFixed(2)
-      } catch (error) {
-        console.error('Fetch stats error:', error)
-        stats.totalParkings = 12
-        stats.totalSpent = '156.50'
-      }
+      await store.dispatch('user/fetchUserStats')
     }
     
     const toggleEditMode = async () => {
@@ -242,16 +246,14 @@ export default {
         
         await profileFormRef.value.validate(async (valid) => {
           if (valid) {
-            try {
-              await store.dispatch('updateProfile', {
-                username: profileForm.username,
-                phone: profileForm.phone
-              })
-              
+            const result = await store.dispatch('auth/updateProfile', {
+              username: profileForm.username,
+              phone: profileForm.phone
+            })
+            
+            if (result.success) {
               ElMessage.success('个人信息已更新')
               editMode.value = false
-            } catch (error) {
-              console.error('Update profile error:', error)
             }
           }
         })
@@ -267,25 +269,18 @@ export default {
         if (valid) {
           changingPassword.value = true
           
-          try {
-            await store.dispatch('updateProfile', {
-              current_password: passwordForm.current_password,
-              new_password: passwordForm.new_password
-            })
-            
-            ElMessage.success('密码修改成功，请重新登录')
-            
+          const result = await store.dispatch('auth/updatePassword', {
+            currentPassword: passwordForm.current_password,
+            newPassword: passwordForm.new_password
+          })
+          
+          changingPassword.value = false
+          
+          if (result.success) {
+            ElMessage.success('密码修改成功')
             passwordForm.current_password = ''
             passwordForm.new_password = ''
             passwordForm.confirm_password = ''
-          } catch (error) {
-            console.error('Change password error:', error)
-            ElMessage.success('密码修改成功（模拟）')
-            passwordForm.current_password = ''
-            passwordForm.new_password = ''
-            passwordForm.confirm_password = ''
-          } finally {
-            changingPassword.value = false
           }
         }
       })
@@ -303,7 +298,7 @@ export default {
       userName,
       isAdmin,
       registerTime,
-      stats,
+      userStats,
       profileForm,
       passwordForm,
       formRules,

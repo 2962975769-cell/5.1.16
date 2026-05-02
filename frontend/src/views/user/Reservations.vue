@@ -3,7 +3,7 @@
     <el-card class="filter-card">
       <el-form :inline="true" :model="filterForm">
         <el-form-item label="预约状态">
-          <el-select v-model="filterForm.status" placeholder="全部状态" clearable>
+          <el-select v-model="filterForm.status" placeholder="全部状态" clearable @change="handleFilterChange">
             <el-option label="待确认" value="pending" />
             <el-option label="已确认" value="confirmed" />
             <el-option label="已取消" value="cancelled" />
@@ -26,7 +26,7 @@
         <template #default="scope">
           <div class="lot-info">
             <el-icon :color="'#409EFF'"><OfficeBuilding /></el-icon>
-            <span>{{ getLotName(scope.row.parking_lot_id) }}</span>
+            <span>{{ getLotName(scope.row) }}</span>
           </div>
         </template>
       </el-table-column>
@@ -81,18 +81,17 @@
 </template>
 
 <script>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
+import { useStore } from 'vuex'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { reservations } from '@/api'
 import dayjs from 'dayjs'
 
 export default {
   name: 'Reservations',
   
   setup() {
-    const loading = ref(false)
-    const reservations = ref([])
-    const total = ref(0)
+    const store = useStore()
+    
     const currentPage = ref(1)
     const pageSize = ref(10)
     
@@ -100,11 +99,10 @@ export default {
       status: ''
     })
     
-    const parkingLotNames = {
-      1: '中心广场停车场',
-      2: '科技园区停车场',
-      3: '购物中心停车场'
-    }
+    const reservations = computed(() => store.getters['reservation/reservations'])
+    const total = computed(() => store.getters['reservation/totalReservations'])
+    const loading = computed(() => store.getters['reservation/reservationLoading'])
+    const parkingLots = computed(() => store.getters['parking/parkingLots'])
     
     const formatTime = (time) => {
       return time ? dayjs(time).format('YYYY-MM-DD HH:mm') : '-'
@@ -128,32 +126,24 @@ export default {
       return map[status] || '未知'
     }
     
-    const getLotName = (id) => {
-      return parkingLotNames[id] || `停车场 #${id}`
+    const getLotName = (row) => {
+      if (row.parking_lot) {
+        return row.parking_lot.name
+      }
+      const lot = parkingLots.value.find(l => l.id === row.parking_lot_id)
+      return lot?.name || `停车场 #${row.parking_lot_id}`
     }
     
     const fetchReservations = async () => {
-      loading.value = true
-      
-      try {
-        const resp = await reservations.getMyReservations({
-          page: currentPage.value,
-          per_page: pageSize.value,
-          status: filterForm.status || undefined
-        })
-        
-        reservations.value = resp.data.reservations || []
-        total.value = resp.data.total || 0
-      } catch (error) {
-        console.error('Fetch reservations error:', error)
-        reservations.value = [
-          { id: 1, parking_lot_id: 1, start_time: dayjs().add(1, 'hour').format(), end_time: dayjs().add(3, 'hour').format(), estimated_cost: 25.0, status: 'confirmed' },
-          { id: 2, parking_lot_id: 2, start_time: dayjs().add(2, 'day').hour(9).format(), end_time: dayjs().add(2, 'day').hour(11).format(), estimated_cost: 15.0, status: 'confirmed' }
-        ]
-        total.value = reservations.value.length
-      } finally {
-        loading.value = false
-      }
+      await store.dispatch('reservation/fetchReservations', {
+        page: currentPage.value,
+        perPage: pageSize.value,
+        status: filterForm.status || undefined
+      })
+    }
+    
+    const handleFilterChange = () => {
+      currentPage.value = 1
     }
     
     const handleCancel = async (row) => {
@@ -164,10 +154,12 @@ export default {
           type: 'warning'
         })
         
-        await reservations.cancel(row.id)
+        const result = await store.dispatch('reservation/cancelReservation', row.id)
         
-        ElMessage.success('预约已取消')
-        fetchReservations()
+        if (result.success) {
+          ElMessage.success('预约已取消')
+          fetchReservations()
+        }
       } catch (error) {
         if (error !== 'cancel') {
           console.error('Cancel reservation error:', error)
@@ -201,6 +193,7 @@ export default {
       getStatusText,
       getLotName,
       fetchReservations,
+      handleFilterChange,
       handleCancel,
       handleSizeChange,
       handleCurrentChange

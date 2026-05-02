@@ -193,25 +193,24 @@
 
 <script>
 import { ref, reactive, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useStore } from 'vuex'
 import { ElMessage } from 'element-plus'
-import { admin } from '@/api'
 import dayjs from 'dayjs'
 
 export default {
   name: 'AdminDashboard',
   
   setup() {
-    const router = useRouter()
+    const store = useStore()
     
     const loading = ref(false)
     const chartPeriod = ref(7)
     
-    const overview = ref(null)
-    const revenueTrend = ref([])
-    const hourlyPattern = ref([])
-    const lotPerformance = ref([])
-    const activities = ref([])
+    const overview = computed(() => store.getters['admin/overview'])
+    const revenueTrend = computed(() => store.getters['admin/revenueTrend'])
+    const hourlyPattern = computed(() => store.getters['admin/hourlyPattern'])
+    const lotPerformance = computed(() => store.getters['admin/lotPerformance'])
+    const activities = computed(() => store.getters['admin/activities'])
     
     const maxRevenue = computed(() => {
       if (revenueTrend.value.length === 0) return 1
@@ -235,69 +234,10 @@ export default {
       return dayjs(dateStr).format('MM-DD')
     }
     
-    const fetchOverview = async () => {
-      try {
-        const resp = await admin.dashboard.getOverview()
-        overview.value = resp.data
-      } catch (error) {
-        console.error('Fetch overview error:', error)
-      }
-    }
-    
     const fetchRevenueTrend = async () => {
-      try {
-        const resp = await admin.dashboard.getRevenueTrend({ days: chartPeriod.value })
-        revenueTrend.value = resp.data.revenue_trend || []
-      } catch (error) {
-        console.error('Fetch revenue trend error:', error)
-      }
-    }
-    
-    const fetchHourlyPattern = async () => {
-      try {
-        const resp = await admin.dashboard.getHourlyPattern({ days: 7 })
-        hourlyPattern.value = resp.data.hourly_pattern || []
-      } catch (error) {
-        console.error('Fetch hourly pattern error:', error)
-      }
-    }
-    
-    const fetchLotPerformance = async () => {
-      try {
-        const resp = await admin.dashboard.getLotPerformance({ days: 7 })
-        lotPerformance.value = resp.data.lot_performance || []
-      } catch (error) {
-        console.error('Fetch lot performance error:', error)
-      }
-    }
-    
-    const generateMockActivities = () => {
-      activities.value = [
-        {
-          time: dayjs().subtract(10, 'minute').format('HH:mm'),
-          type: 'success',
-          label: '新用户',
-          text: '用户 testuser123 完成注册'
-        },
-        {
-          time: dayjs().subtract(25, 'minute').format('HH:mm'),
-          type: 'primary',
-          label: '预约',
-          text: '用户张三 预约了中心广场停车场'
-        },
-        {
-          time: dayjs().subtract(1, 'hour').format('HH:mm'),
-          type: 'warning',
-          label: '高峰警告',
-          text: '科技园区停车场占用率超过80%'
-        },
-        {
-          time: dayjs().subtract(2, 'hour').format('HH:mm'),
-          type: 'info',
-          label: '支付',
-          text: '用户李四 完成支付 ¥25.00'
-        }
-      ]
+      await store.dispatch('admin/fetchRevenueTrend', {
+        days: chartPeriod.value
+      })
     }
     
     const fetchAllData = async () => {
@@ -305,12 +245,11 @@ export default {
       
       try {
         await Promise.all([
-          fetchOverview(),
-          fetchRevenueTrend(),
-          fetchHourlyPattern(),
-          fetchLotPerformance()
+          store.dispatch('admin/fetchOverview'),
+          store.dispatch('admin/fetchRevenueTrend', { days: chartPeriod.value }),
+          store.dispatch('admin/fetchHourlyPattern', { days: 7 }),
+          store.dispatch('admin/fetchLotPerformance', { days: 7 })
         ])
-        generateMockActivities()
       } catch (error) {
         console.error('Fetch data error:', error)
         ElMessage.error('加载数据失败')

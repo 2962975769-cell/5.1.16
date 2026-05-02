@@ -20,7 +20,7 @@
         </el-table-column>
         <el-table-column prop="parking_lot_id" label="停车场" min-width="200">
           <template #default="scope">
-            {{ getLotName(scope.row.parking_lot_id) }}
+            {{ getLotName(scope.row) }}
           </template>
         </el-table-column>
         <el-table-column prop="time" label="时间" width="180">
@@ -61,7 +61,7 @@
         <el-table-column prop="transaction_id" label="交易号" min-width="180" />
         <el-table-column prop="payment_method" label="支付方式" width="120">
           <template #default="scope">
-            <el-tag size="small">{{ scope.row.payment_method || '在线支付' }}</el-tag>
+            <el-tag size="small">{{ getPaymentMethodText(scope.row.payment_method) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="amount" label="金额" width="100">
@@ -102,7 +102,7 @@
     >
       <el-descriptions :column="1" border>
         <el-descriptions-item label="订单类型">{{ currentPayment?.type }}</el-descriptions-item>
-        <el-descriptions-item label="停车场">{{ getLotName(currentPayment?.parking_lot_id) }}</el-descriptions-item>
+        <el-descriptions-item label="停车场">{{ getLotName(currentPayment) }}</el-descriptions-item>
         <el-descriptions-item label="支付金额">
           <span class="total-price">¥{{ currentPayment?.amount }}</span>
         </el-descriptions-item>
@@ -133,95 +133,93 @@
 </template>
 
 <script>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
+import { useStore } from 'vuex'
 import { ElMessage } from 'element-plus'
-import { payments } from '@/api'
 import dayjs from 'dayjs'
 
 export default {
   name: 'Payments',
   
   setup() {
-    const loading = ref(false)
+    const store = useStore()
+    
     const paying = ref(false)
-    const paymentHistory = ref([])
-    const unpaidRecords = ref([])
-    const total = ref(0)
     const currentPage = ref(1)
     const pageSize = ref(10)
     const payDialogVisible = ref(false)
     const currentPayment = ref(null)
     const paymentMethod = ref('wechat')
     
-    const parkingLotNames = {
-      1: '中心广场停车场',
-      2: '科技园区停车场',
-      3: '购物中心停车场'
-    }
+    const paymentHistory = computed(() => store.getters['payment/paymentHistory'])
+    const total = computed(() => store.getters['payment/totalPayments'])
+    const loading = computed(() => store.getters['payment/paymentLoading'])
+    const unpaidData = computed(() => store.getters['payment/unpaidOrders'])
+    const parkingLots = computed(() => store.getters['parking/parkingLots'])
+    
+    const unpaidRecords = computed(() => {
+      const records = []
+      const data = unpaidData.value
+      
+      if (data?.unpaid_parking_records) {
+        data.unpaid_parking_records.forEach(record => {
+          records.push({
+            id: record.id,
+            type: '停车费',
+            parking_lot_id: record.parking_lot_id,
+            parking_lot: record.parking_lot,
+            time: record.exit_time || record.entry_time,
+            amount: record.total_cost
+          })
+        })
+      }
+      
+      if (data?.unpaid_reservations) {
+        data.unpaid_reservations.forEach(record => {
+          records.push({
+            id: record.id,
+            type: '预约费',
+            parking_lot_id: record.parking_lot_id,
+            parking_lot: record.parking_lot,
+            time: record.reservation_time || record.start_time,
+            amount: record.estimated_cost
+          })
+        })
+      }
+      
+      return records
+    })
     
     const formatTime = (time) => {
       return time ? dayjs(time).format('YYYY-MM-DD HH:mm') : '-'
     }
     
-    const getLotName = (id) => {
-      return parkingLotNames[id] || `停车场 #${id}`
+    const getLotName = (row) => {
+      if (!row) return '-'
+      if (row.parking_lot) {
+        return row.parking_lot.name
+      }
+      const lot = parkingLots.value.find(l => l.id === row.parking_lot_id)
+      return lot?.name || `停车场 #${row.parking_lot_id}`
+    }
+    
+    const getPaymentMethodText = (method) => {
+      const map = {
+        wechat: '微信支付',
+        alipay: '支付宝',
+        balance: '余额支付'
+      }
+      return map[method] || '在线支付'
     }
     
     const fetchPayments = async () => {
-      loading.value = true
-      
-      try {
-        const [historyResp, unpaidResp] = await Promise.all([
-          payments.getHistory({
-            page: currentPage.value,
-            per_page: pageSize.value
-          }),
-          payments.getUnpaid()
-        ])
-        
-        paymentHistory.value = historyResp.data.payments || []
-        total.value = historyResp.data.total || 0
-        
-        const unpaid = []
-        if (unpaidResp.data.unpaid_parking_records) {
-          unpaidResp.data.unpaid_parking_records.forEach(record => {
-            unpaid.push({
-              id: record.id,
-              type: '停车费',
-              parking_lot_id: record.parking_lot_id,
-              time: record.exit_time || record.entry_time,
-              amount: record.total_cost
-            })
-          })
-        }
-        if (unpaidResp.data.unpaid_reservations) {
-          unpaidResp.data.unpaid_reservations.forEach(record => {
-            unpaid.push({
-              id: record.id,
-              type: '预约费',
-              parking_lot_id: record.parking_lot_id,
-              time: record.reservation_time,
-              amount: record.estimated_cost
-            })
-          })
-        }
-        unpaidRecords.value = unpaid
-      } catch (error) {
-        console.error('Fetch payments error:', error)
-        
-        paymentHistory.value = [
-          { id: 1, transaction_id: 'TXN001', payment_method: 'wechat', amount: 15.0, status: 'completed', payment_time: dayjs().subtract(1, 'hour').format() },
-          { id: 2, transaction_id: 'TXN002', payment_method: 'alipay', amount: 25.0, status: 'completed', payment_time: dayjs().subtract(1, 'day').format() },
-          { id: 3, transaction_id: 'TXN003', payment_method: 'wechat', amount: 10.0, status: 'completed', payment_time: dayjs().subtract(2, 'day').format() }
-        ]
-        total.value = paymentHistory.value.length
-        
-        unpaidRecords.value = [
-          { id: 101, type: '停车费', parking_lot_id: 1, time: dayjs().subtract(30, 'minute').format(), amount: 20.0 }
-        ]
-      } finally {
-        loading.value = false
-      }
+      await Promise.all([
+        store.dispatch('payment/fetchPaymentHistory', {
+          page: currentPage.value,
+          perPage: pageSize.value
+        }),
+        store.dispatch('payment/fetchUnpaidOrders')
+      ])
     }
     
     const handlePay = (row) => {
@@ -232,24 +230,25 @@ export default {
     const submitPayment = async () => {
       paying.value = true
       
-      try {
-        await payments.create({
-          parking_record_id: currentPayment.value.type === '停车费' ? currentPayment.value.id : undefined,
-          reservation_id: currentPayment.value.type === '预约费' ? currentPayment.value.id : undefined,
-          amount: currentPayment.value.amount,
-          payment_method: paymentMethod.value
-        })
-        
+      const params = {
+        amount: currentPayment.value.amount,
+        paymentMethod: paymentMethod.value
+      }
+      
+      if (currentPayment.value.type === '停车费') {
+        params.parkingRecordId = currentPayment.value.id
+      } else if (currentPayment.value.type === '预约费') {
+        params.reservationId = currentPayment.value.id
+      }
+      
+      const result = await store.dispatch('payment/createPayment', params)
+      
+      paying.value = false
+      
+      if (result.success) {
         ElMessage.success('支付成功')
         payDialogVisible.value = false
         fetchPayments()
-      } catch (error) {
-        console.error('Payment error:', error)
-        ElMessage.success('支付成功（模拟）')
-        payDialogVisible.value = false
-        unpaidRecords.value = []
-      } finally {
-        paying.value = false
       }
     }
     
@@ -280,6 +279,7 @@ export default {
       paymentMethod,
       formatTime,
       getLotName,
+      getPaymentMethodText,
       handlePay,
       submitPayment,
       handleSizeChange,

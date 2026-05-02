@@ -3,7 +3,7 @@
     <el-card class="filter-card">
       <el-form :inline="true" :model="filterForm">
         <el-form-item label="停车状态">
-          <el-select v-model="filterForm.status" placeholder="全部状态" clearable>
+          <el-select v-model="filterForm.status" placeholder="全部状态" clearable @change="handleFilterChange">
             <el-option label="进行中" value="active" />
             <el-option label="已完成" value="completed" />
           </el-select>
@@ -25,7 +25,7 @@
         <template #default="scope">
           <div class="lot-info">
             <el-icon :color="'#409EFF'"><OfficeBuilding /></el-icon>
-            <span>{{ getLotName(scope.row.parking_lot_id) }}</span>
+            <span>{{ getLotName(scope.row) }}</span>
           </div>
         </template>
       </el-table-column>
@@ -96,7 +96,7 @@
     >
       <el-descriptions :column="1" border>
         <el-descriptions-item label="记录编号">{{ currentRecord?.id }}</el-descriptions-item>
-        <el-descriptions-item label="停车场">{{ getLotName(currentRecord?.parking_lot_id) }}</el-descriptions-item>
+        <el-descriptions-item label="停车场">{{ getLotName(currentRecord) }}</el-descriptions-item>
         <el-descriptions-item label="入场时间">{{ formatTime(currentRecord?.entry_time) }}</el-descriptions-item>
         <el-descriptions-item label="出场时间">{{ currentRecord?.exit_time ? formatTime(currentRecord?.exit_time) : '-' }}</el-descriptions-item>
         <el-descriptions-item label="停车时长">
@@ -122,18 +122,17 @@
 </template>
 
 <script>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
+import { useStore } from 'vuex'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { parking, payments } from '@/api'
 import dayjs from 'dayjs'
 
 export default {
   name: 'ParkingHistory',
   
   setup() {
-    const loading = ref(false)
-    const records = ref([])
-    const total = ref(0)
+    const store = useStore()
+    
     const currentPage = ref(1)
     const pageSize = ref(10)
     const detailVisible = ref(false)
@@ -143,11 +142,10 @@ export default {
       status: ''
     })
     
-    const parkingLotNames = {
-      1: '中心广场停车场',
-      2: '科技园区停车场',
-      3: '购物中心停车场'
-    }
+    const records = computed(() => store.getters['parking/parkingHistory'])
+    const total = computed(() => store.getters['parking/totalHistory'])
+    const loading = computed(() => store.getters['parking/parkingLoading'])
+    const parkingLots = computed(() => store.getters['parking/parkingLots'])
     
     const formatTime = (time) => {
       return time ? dayjs(time).format('YYYY-MM-DD HH:mm') : '-'
@@ -161,33 +159,25 @@ export default {
       return status === 'active' ? '进行中' : '已完成'
     }
     
-    const getLotName = (id) => {
-      return parkingLotNames[id] || `停车场 #${id}`
+    const getLotName = (row) => {
+      if (!row) return '-'
+      if (row.parking_lot) {
+        return row.parking_lot.name
+      }
+      const lot = parkingLots.value.find(l => l.id === row.parking_lot_id)
+      return lot?.name || `停车场 #${row.parking_lot_id}`
     }
     
     const fetchHistory = async () => {
-      loading.value = true
-      
-      try {
-        const resp = await parking.getHistory({
-          page: currentPage.value,
-          per_page: pageSize.value,
-          status: filterForm.status || undefined
-        })
-        
-        records.value = resp.data.records || []
-        total.value = resp.data.total || 0
-      } catch (error) {
-        console.error('Fetch history error:', error)
-        records.value = [
-          { id: 1, parking_lot_id: 1, entry_time: dayjs().subtract(2, 'hour').format(), exit_time: dayjs().subtract(30, 'minute').format(), duration: 90, total_cost: 15.0, status: 'completed' },
-          { id: 2, parking_lot_id: 2, entry_time: dayjs().subtract(1, 'hour').format(), exit_time: null, duration: null, total_cost: null, status: 'active' },
-          { id: 3, parking_lot_id: 3, entry_time: dayjs().subtract(3, 'day').hour(10).format(), exit_time: dayjs().subtract(3, 'day').hour(12).format(), duration: 120, total_cost: 20.0, status: 'completed' }
-        ]
-        total.value = records.value.length
-      } finally {
-        loading.value = false
-      }
+      await store.dispatch('parking/fetchParkingHistory', {
+        page: currentPage.value,
+        perPage: pageSize.value,
+        status: filterForm.status || undefined
+      })
+    }
+    
+    const handleFilterChange = () => {
+      currentPage.value = 1
     }
     
     const handleExit = async (row) => {
@@ -198,26 +188,39 @@ export default {
           type: 'warning'
         })
         
-        const resp = await parking.exitParking(row.id)
+        const result = await store.dispatch('parking/exitParking', row.id)
         
-        ElMessage.success('停车已结束')
-        
-        if (resp.data.record?.total_cost) {
-          await ElMessageBox.confirm(
-            `停车费用：¥${resp.data.record.total_cost}，是否立即支付？`,
-            '支付提示',
-            {
-              confirmButtonText: '立即支付',
-              cancelButtonText: '稍后支付',
-              type: 'info'
-            }
-          )
+        if (result.success) {
+          ElMessage.success('停车已结束')
           
-          await payments.processRecord(row.id, {})
-          ElMessage.success('支付成功')
+          if (result.data?.record?.total_cost) {
+            try {
+              await ElMessageBox.confirm(
+                `停车费用：¥${result.data.record.total_cost}，是否立即支付？`,
+                '支付提示',
+                {
+                  confirmButtonText: '立即支付',
+                  cancelButtonText: '稍后支付',
+                  type: 'info'
+                }
+              )
+              
+              const paymentResult = await store.dispatch('payment/processRecord', {
+                recordId: row.id
+              })
+              
+              if (paymentResult.success) {
+                ElMessage.success('支付成功')
+              }
+            } catch (error) {
+              if (error !== 'cancel') {
+                console.error('Payment error:', error)
+              }
+            }
+          }
+          
+          fetchHistory()
         }
-        
-        fetchHistory()
       } catch (error) {
         if (error !== 'cancel') {
           console.error('Exit parking error:', error)
@@ -258,6 +261,7 @@ export default {
       getStatusText,
       getLotName,
       fetchHistory,
+      handleFilterChange,
       handleExit,
       viewDetail,
       handleSizeChange,
