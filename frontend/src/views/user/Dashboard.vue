@@ -318,17 +318,6 @@ export default {
     const reserveDialogVisible = ref(false)
     const selectedLot = ref(null)
     
-    const weather = ref({
-      temperature: 25,
-      weather_condition: '晴'
-    })
-    
-    const traffic = ref({
-      overall_status: 'smooth',
-      status_description: '交通顺畅',
-      average_speed: 45
-    })
-    
     const reserveForm = reactive({
       start_time: null,
       end_time: null
@@ -341,6 +330,8 @@ export default {
     const activeReservations = computed(() => store.getters['reservation/activeReservations'])
     const parkingStats = computed(() => store.getters['user/stats'])
     const currentLocation = computed(() => store.getters['map/currentLocation'])
+    const weather = computed(() => store.getters['prediction/currentWeather'])
+    const traffic = computed(() => store.getters['prediction/currentTraffic'])
     
     const activeReservationsCount = computed(() => activeReservations.value?.length || 0)
     
@@ -382,15 +373,23 @@ export default {
     }
     
     const fetchData = async () => {
+      if (!currentLocation.value) {
+        await store.dispatch('map/fetchMapConfig')
+      }
+      
+      const location = currentLocation.value || { longitude: 116.4074, latitude: 39.9042 }
+      
       await Promise.all([
         store.dispatch('prediction/fetchRecommendations', {
-          longitude: currentLocation.value?.longitude || 116.4074,
-          latitude: currentLocation.value?.latitude || 39.9042,
+          lng: location.longitude,
+          lat: location.latitude,
           limit: 10
         }),
         store.dispatch('parking/fetchActiveParking'),
         store.dispatch('reservation/fetchActiveReservations'),
-        store.dispatch('user/fetchUserStats')
+        store.dispatch('user/fetchUserStats'),
+        store.dispatch('prediction/fetchCurrentWeather', { location: 'default' }),
+        store.dispatch('prediction/fetchCurrentTraffic')
       ])
     }
     

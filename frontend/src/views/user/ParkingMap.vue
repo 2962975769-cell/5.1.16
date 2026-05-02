@@ -207,6 +207,7 @@ export default {
     
     const selectParkingLot = async (lot) => {
       selectedLot.value = lot
+      lotPrediction.value = null
       
       const result = await store.dispatch('prediction/fetchPrediction', {
         parkingLotId: lot.id
@@ -214,11 +215,6 @@ export default {
       
       if (result.success && result.data) {
         lotPrediction.value = result.data
-      } else {
-        lotPrediction.value = {
-          predicted_occupancy_rate: 1 - (lot.available_spots / lot.total_spots),
-          dynamic_price: lot.base_rate * 1.2
-        }
       }
     }
     

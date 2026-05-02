@@ -7,6 +7,7 @@ import reservation from './modules/reservation'
 import payment from './modules/payment'
 import user from './modules/user'
 import admin from './modules/admin'
+import map from './modules/map'
 
 export default createStore({
   modules: {
@@ -16,7 +17,8 @@ export default createStore({
     reservation,
     payment,
     user,
-    admin
+    admin,
+    map
   },
   
   state: {
@@ -109,6 +111,7 @@ export default createStore({
       dispatch('payment/clearPaymentState')
       dispatch('user/clearUserState')
       dispatch('admin/clearAdminState')
+      dispatch('map/clearMapState')
       
       return result
     }
